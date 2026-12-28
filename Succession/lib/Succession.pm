@@ -24,7 +24,7 @@ use constant {
   JSONRPC_METHOD_NOT_FOUND => -32601,
 };
 
-our $VERSION = '1.1.6';
+our $VERSION = '1.1.7';
 
 hook before => sub {
   bless request, 'Succession::Request';
