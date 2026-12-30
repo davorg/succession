@@ -1,6 +1,6 @@
 name: Audit Wikidata Relations
 
-# Run weekly on Monday at 9:00 AM UTC
+# Run daily at 05:00 UTC
 on:
   schedule:
     - cron: '0 5 * * *'
@@ -40,35 +40,27 @@ jobs:
         run: cpanm -n --installdeps .
       
       - name: Run audit_wikidata_relations
+        id: audit
         continue-on-error: true
         run: |
           echo "Running audit_wikidata_relations in report-only mode with rate limiting..."
-          export PERL5LIB=$PERL5LIB:$SUCC_LIB
-          # Use conservative limits to avoid rate limiting: 200 requests max, 500ms sleep
+          # Use conservative limits to avoid rate limiting: 500 requests max, 500ms sleep
           # Run without --apply to report issues without making changes
           # Timestamps are still updated (--audit is default on) to avoid rechecking same records
-          bin/audit_wikidata_relations --verbose --max-requests 500 --sleep-ms 500 > audit_results.csv 2> audit_errors.log
+          bin/audit_wikidata_relations --verbose --max-requests 500 --sleep-ms 500 --report-json audit_results.json > audit_results.csv 2> audit_errors.log
           echo "Audit complete. Results saved."
       
-      - name: Display audit summary
-        if: always()
+      - name: Publish actionable audit summary
+        if: always() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure')
+        env:
+          AUDIT_OUTCOME: ${{ steps.audit.outcome }}
         run: |
-          echo "=== Audit Errors ==="
-          if [ -f audit_errors.log ]; then
-            cat audit_errors.log
-          else
-            echo "No error log found"
-          fi
-          echo ""
-          echo "=== Audit Results (first 50 lines) ==="
-          if [ -f audit_results.csv ]; then
-            head -n 50 audit_results.csv
-            LINE_COUNT=$(wc -l < audit_results.csv)
-            echo ""
-            echo "Total lines in results: $LINE_COUNT"
-          else
-            echo "No results file found"
-          fi
+          report_status=0
+          bin/report_wikidata_audit --input audit_results.json \
+            --output audit_summary.md --html audit_summary.html \
+            --log audit_errors.log --audit-outcome "$AUDIT_OUTCOME" || report_status=$?
+          cat audit_summary.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$report_status"
       
       - name: Upload audit results
         if: always()
@@ -77,19 +69,11 @@ jobs:
           name: audit-results
           path: |
             audit_results.csv
+            audit_results.json
             audit_errors.log
+            audit_summary.md
+            audit_summary.html
           retention-days: 30
-      
-      - name: Check for issues
-        run: |
-          if [ -f audit_results.csv ]; then
-            LINE_COUNT=$(wc -l < audit_results.csv)
-            if [ "$LINE_COUNT" -gt 1 ]; then
-              echo "::warning::Audit found $(($LINE_COUNT - 1)) issues in the database"
-            else
-              echo "No issues found in the audit"
-            fi
-          fi
       
       - name: Check if database changed
         id: db_check

@@ -1,0 +1,62 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use utf8;
+use FindBin qw($RealBin);
+use lib "$RealBin/../Succession/lib";
+use Getopt::Long qw(GetOptions);
+use JSON::MaybeXS;
+use Text::Markdown qw(markdown);
+use Succession::Audit::Report qw(render_report);
+
+my ($input, $output, $html, $log, $help);
+my $outcome = 'success';
+GetOptions('input=s' => \$input, 'output=s' => \$output, 'html=s' => \$html,
+  'log=s' => \$log, 'audit-outcome=s' => \$outcome, 'help' => \$help) or die "Invalid options\n";
+if ($help || !$input) {
+  print "Usage: report_wikidata_audit --input audit_results.json [--output report.md] [--html report.html] [--log audit_errors.log] [--audit-outcome success|failure]\n";
+  exit($help ? 0 : 2);
+}
+
+my $report;
+my $failed = 0;
+eval {
+  die "Audit process did not succeed ($outcome)\n" unless $outcome eq 'success';
+  open my $fh, '<:encoding(UTF-8)', $input or die "Cannot read $input: $!\n";
+  local $/;
+  my $data = JSON::MaybeXS->new->decode(<$fh>);
+  $report = render_report($data);
+  my $count = @{ $data->{findings} };
+  print STDERR "Audit report: $count findings; see the workflow summary for review steps.\n";
+  1;
+} or do {
+  $failed = 1;
+  my $error = $@;
+  $error =~ s/[&<>]/?/g;
+  $error =~ s/[\r\n]+/ /g;
+  $report = "# Wikidata relations audit\n\n**AUDIT FAILED — results are unavailable or incomplete.**\n\n$error\n\nDo not treat this run as a clean audit. Download `audit_errors.log` and `audit_results.csv` from the `audit-results` artifact for diagnosis, then retry the workflow.\n";
+  if ($log && -f $log) {
+    open my $fh, '<:encoding(UTF-8)', $log or die "Cannot read $log: $!\n";
+    my @lines = <$fh>;
+    @lines = @lines[-20 .. -1] if @lines > 20;
+    my $tail = join '', @lines;
+    $tail =~ s/&/&amp;/g;
+    $tail =~ s/</&lt;/g;
+    $tail =~ s/>/&gt;/g;
+    $report .= "\n## Diagnostic log (last 20 lines)\n\n<pre>$tail</pre>\n";
+  }
+  print STDERR "Audit report unavailable: $error\n";
+};
+
+sub write_file {
+  my ($path, $content) = @_;
+  open my $fh, '>:encoding(UTF-8)', $path or die "Cannot write $path: $!\n";
+  print {$fh} $content;
+  close $fh or die "Cannot close $path: $!\n";
+}
+if ($output) { write_file($output, $report) }
+else { binmode STDOUT, ':encoding(UTF-8)'; print $report }
+if ($html) {
+  write_file($html, '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wikidata relations audit</title><style>body{max-width:70rem;margin:2rem auto;padding:0 1rem;font:16px/1.6 system-ui,sans-serif;color:#202020}pre{padding:1rem;background:#f3f4f6;overflow:auto}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.4rem .8rem}h2{margin-top:3rem;border-bottom:1px solid #ccc}h3{margin-top:2rem}a{color:#07549a}blockquote{border-left:4px solid #bf7600;padding-left:1rem}</style><body>' . markdown($report) . '</body></html>');
+}
+exit($failed ? 1 : 0);

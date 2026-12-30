@@ -11,8 +11,9 @@ binmode(STDERR, ':utf8');
 use Getopt::Long qw(GetOptions);
 use JSON::MaybeXS ();
 use DateTime;
+use FindBin qw($RealBin);
 
-use lib 'lib';
+use lib "$RealBin/../Succession/lib";
 use Succession::Schema;
 use Succession::WikiData::Entity ();
 
@@ -54,6 +55,7 @@ GetOptions(
   "max-create=i"      => \$opt{max_create},
   "time-filter!"      => \$opt{time_filter},    # enable/disable time filtering
   "audit-age-days=i"  => \$opt{audit_age_days}, # minimum days since last audit
+  "report-json=s"     => \$opt{report_json},  # structured findings for the Actions summary
 ) or die "Bad options\n";
 
 # Normalize chosen categories
@@ -155,11 +157,32 @@ sub create_child_stub_with_parent ($parent_id, $child_wd) {
   return $row;
 }
 
-# CSV helper for quoted English label
+# English label (CSV quoting is handled centrally by report)
 sub label_q ($wd) {
-  my $l = $wd->label_en // "";
-  $l =~ s/"/""/g;
-  return qq{"$l"};
+  return $wd->label_en // "";
+}
+
+my (@findings, %people, %entities, @fetch_errors);
+my $completed = 0;
+my $stop_reason = 'complete';
+
+sub remember_entity ($wd) {
+  return unless $opt{report_json};
+  $entities{$wd->qid} = {
+    name => $wd->label_en, born => $wd->birth_date, died => $wd->death_date,
+    parents => [$wd->parent_qids],
+  };
+}
+
+sub remember_person ($id) {
+  return unless $opt{report_json} && defined $id && $id =~ /^\d+$/;
+  return if exists $people{$id};
+  my $p = $schema->resultset('Person')->find($id, { prefetch => 'titles' }) or return;
+  $people{$id} = {
+    id => $id + 0, name => $p->name, slug => $p->slug, qid => $p->wikidata_qid,
+    born => scalar db_date_ymd($p->born), died => scalar db_date_ymd($p->died),
+    parent => $p->get_column('parent'), wikipedia => $p->wikipedia,
+  };
 }
 
 # ----------------------------------------
@@ -219,14 +242,37 @@ my $rs = $schema->resultset('Person')->search(
 # ----------------------------------------
 # CSV heading
 # ----------------------------------------
-print ($opt{apply} ? "" : "DRY RUN — no changes will be written\n");
+warn "Report-only mode: no data fixes; audit timestamps " . ($opt{audit} ? 'will be updated' : 'are disabled') . ".\n"
+  unless $opt{apply};
 print join(",", qw(kind person_id qid note detail expected current)) . "\n";
 
 my $reported = 0;
 sub report {
   my ($code, @fields) = @_;
   return unless should_report($code);
-  print join(",", $code, @fields), "\n";
+  print join(",", map {
+    my $value = $_ // '';
+    $value =~ s/"/""/g;
+    $value =~ /[,"\r\n]/ ? qq{"$value"} : $value;
+  } $code, @fields), "\n";
+  if ($opt{report_json}) {
+    my %finding;
+    @finding{qw(kind person_id qid note detail expected current)} = ($code, @fields);
+    push @findings, \%finding;
+    remember_person($finding{person_id});
+    # Preserve the database values before any optional fix is applied.
+    my %related = (
+      PARENT_NOT_WD => [qw(expected current)],
+      PARENT_SET_UNIQUE => ['expected'],
+      PARENT_AMBIGUOUS_BOTH_IN_DB => ['expected'],
+      CHILD_PARENT_MISSING => ['detail'],
+      CHILD_PARENT_MISMATCH => [qw(detail expected current)],
+      CHILD_PARENT_SET_UNIQUE => ['expected'],
+      CHILD_CREATED_UNIQUE => ['detail'],
+      CHILD_CREATE_AMBIGUOUS => ['expected'],
+    );
+    remember_person($_) for map { split /\|/, ($finding{$_} // '') } @{ $related{$code} // [] };
+  }
   $reported++;
 }
 
@@ -241,6 +287,7 @@ sub check_request_limit {
     warn "[audit] Reached maximum request limit ($opt{max_requests}). Stopping to avoid rate limiting.\n";
     warn "[audit] Total requests made: $wikidata_requests\n";
     warn "[audit] To continue, use --max-requests with a higher value or 0 for unlimited.\n";
+    $stop_reason = 'request_limit';
     return 1;  # signal to stop
   }
   return 0;  # continue
@@ -251,11 +298,15 @@ sub get_request_count { return $wikidata_requests }
 # ----------------------------------------
 # Main loop
 # ----------------------------------------
+my $eligible = $rs->count;
 my $n = 0;
 my $created = 0;
 
 PERSON: while (my $p = $rs->next) {
-  last if $opt{limit} && $n >= $opt{limit};
+  if ($opt{limit} && $n >= $opt{limit}) {
+    $stop_reason = 'person_limit';
+    last;
+  }
   $n++;
 
   my $pid   = $p->id;
@@ -279,15 +330,19 @@ PERSON: while (my $p = $rs->next) {
   catch ($e) {
     # Check for rate limiting error
     if ($e =~ /RATE_LIMIT:/) {
+      $stop_reason = 'rate_limit';
       warn "[audit] $e\n";
       warn "[audit] Wikidata rate limit hit after $wikidata_requests requests. Exiting immediately.\n";
       warn "[audit] Use --max-requests to set a lower limit, or --sleep-ms to slow down requests.\n";
       last PERSON;  # exit the main loop
     }
     warn "[audit] fetch failed for $qid: $e";
+    remember_person($pid);
+    push @fetch_errors, { person_id => $pid, qid => $qid, error => "$e" };
     undef $wd;
   }
   next unless $wd;
+  remember_entity($wd);
 
   # Redirect normalization
   if (defined $wd->redirected_from && $wd->qid ne $qid) {
@@ -392,15 +447,19 @@ PERSON: while (my $p = $rs->next) {
     catch ($e) {
       # Check for rate limiting error
       if ($e =~ /RATE_LIMIT:/) {
+        $stop_reason = 'rate_limit';
         warn "[audit] $e\n";
         warn "[audit] Wikidata rate limit hit after $wikidata_requests requests. Exiting immediately.\n";
         warn "[audit] Use --max-requests to set a lower limit, or --sleep-ms to slow down requests.\n";
         last PERSON;  # exit both loops
       }
       warn "[audit] fetch child failed for $cq: $e";
+      remember_person($pid);
+      push @fetch_errors, { person_id => $pid, qid => $cq, error => "$e", child => 1 };
       undef $child_wd;
     }
     next CHILD unless $child_wd;
+    remember_entity($child_wd);
 
     # Guard: audited person must be one of child's WD parents
     my %cp = map { $_ => 1 } $child_wd->parent_qids;
@@ -474,6 +533,7 @@ PERSON: while (my $p = $rs->next) {
   }
 
   # Update last_audited_datetime for this person
+  $completed++;
   if ($opt{audit}) {
     my $now = DateTime->now;
     my $dtf = $schema->storage->datetime_parser;
@@ -499,6 +559,22 @@ warn sprintf "Audited %d person(s), reported %d issue(s)%s\n",
 warn sprintf "Total Wikidata API requests: %d%s\n",
   $wikidata_requests,
   ($opt{max_requests} > 0 ? " (limit: $opt{max_requests})" : " (unlimited)");
+
+if ($opt{report_json}) {
+  open my $out, '>:encoding(UTF-8)', $opt{report_json}
+    or die "Cannot write $opt{report_json}: $!\n";
+  print {$out} JSON::MaybeXS->new(pretty => 1, canonical => 1)->encode({
+    schema_version => 1, generated_at => DateTime->now->iso8601 . 'Z',
+    apply => $opt{apply} ? 1 : 0, audit_timestamps => $opt{audit} ? 1 : 0,
+    stats => {
+      eligible => $eligible, started => $n, completed => $completed,
+      requests => $wikidata_requests, max_requests => $opt{max_requests},
+      stop_reason => $stop_reason, fetch_errors => \@fetch_errors,
+    },
+    findings => \@findings, people => \%people, entities => \%entities,
+  });
+  close $out or die "Cannot close $opt{report_json}: $!\n";
+}
 
 __END__
 
@@ -554,8 +630,9 @@ Wikidata entities (identified by wikidata_qid). It checks for:
 The program outputs a CSV report of all issues found. With C<--auto> and C<--apply>,
 it can automatically fix certain types of errors.
 
-By default, the program runs in DRY-RUN mode (no changes are written). Use
-C<--apply> to actually write changes to the database.
+By default, the program reports findings without applying data fixes. Audit
+timestamps are still updated unless C<--no-audit> is supplied. Use C<--apply>
+with a selected C<--auto> category to write data fixes.
 
 =head1 OPTIONS
 
@@ -579,6 +656,13 @@ rechecked on every run. Use C<--no-audit> to disable timestamp updates.
 
 Enable verbose logging to STDERR. Useful for debugging and understanding what
 the program is doing.
+
+=item B<--report-json=FILE>
+
+Also write a structured report containing findings, names and links, database
+values captured before fixes, and coverage statistics. Render it with
+C<bin/report_wikidata_audit> for a readable Markdown or HTML action list.
+CSV on STDOUT remains available; status messages go to STDERR.
 
 =item B<--limit=N>
 
