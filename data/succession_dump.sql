@@ -1317,6 +1317,19 @@ INSERT INTO person VALUES(753,'1991-01-27',NULL,677,1,'m',NULL,'eeabd1-luke-elli
 INSERT INTO person VALUES(754,'1992-12-02',NULL,677,2,'m',NULL,'6ec319-joseph-ellingworth','Q75774736','2026-12-31 05:13:08');
 INSERT INTO person VALUES(755,'1995-10-25',NULL,677,3,'m',NULL,'7536f8-louis-ellingworth','Q75774738','2026-12-31 05:13:09');
 INSERT INTO person VALUES(756,'2001-06-21',NULL,698,1,'m',NULL,'9027fe-laurenz-freiherr-von-holzhausen','Q75776418','2026-12-31 05:13:10');
+INSERT INTO person VALUES(757,'2017-12-21',NULL,703,1,'m',NULL,'d0a9e0-inigo-hooper','Q76372674',NULL);
+INSERT INTO person VALUES(758,'2020-03-27',NULL,703,2,'m',NULL,'348e3c-alden-hooper','Q130278778',NULL);
+INSERT INTO person VALUES(759,'1984-08-18',NULL,743,2,'f',NULL,'d0da53-alexandra-marie-snyder','Q75384057',NULL);
+INSERT INTO person VALUES(760,'1986-02-27',NULL,743,1,'m',NULL,'fd4124-nicolas-david-snyder','Q75384058',NULL);
+INSERT INTO person VALUES(761,'2016-11-26',NULL,726,1,'f',NULL,'62e791-daphne-modupe-ojo','Q76173370',NULL);
+INSERT INTO person VALUES(762,'2018-12-15',NULL,726,2,'f',NULL,'69fcce-phoebe-modupe-ojo','Q130278489',NULL);
+INSERT INTO person VALUES(763,'2020-12-18',NULL,726,3,'m',NULL,'f97067-moses-modupe-ojo','Q130278503',NULL);
+INSERT INTO person VALUES(764,'2002-05-18',NULL,733,1,'m',NULL,'92722f-prince-leopold-of-baden','Q17502398',NULL);
+INSERT INTO person VALUES(765,'2004-03-09',NULL,733,2,'m',NULL,'af683b-friedrich-of-baden','Q75566273',NULL);
+INSERT INTO person VALUES(766,'2006-02-11',NULL,733,3,'m',NULL,'c15d2b-prince-karl-wilhelm-of-baden','Q75566275',NULL);
+INSERT INTO person VALUES(767,'1987-10-31',NULL,742,2,'f',NULL,'9de99e-saygan-genevieve-habsburg','Q75358732',NULL);
+INSERT INTO person VALUES(768,'1990-01-19',NULL,742,1,'m',NULL,'59b66a-stefan-christopher-habsburg','Q75358734',NULL);
+INSERT INTO person VALUES(769,'2001-03-01',NULL,734,1,'f',NULL,'f73441-sophia-baker','Q75566268',NULL);
 CREATE TABLE IF NOT EXISTS "position" (
   "id" INTEGER PRIMARY KEY NOT NULL,
   "person_id" integer NOT NULL,
@@ -3123,6 +3136,19 @@ INSERT INTO title VALUES(1099,'Luke Ellingworth',NULL,NULL,753,1);
 INSERT INTO title VALUES(1100,'Joseph Ellingworth',NULL,NULL,754,1);
 INSERT INTO title VALUES(1101,'Louis Ellingworth',NULL,NULL,755,1);
 INSERT INTO title VALUES(1102,'Laurenz Freiherr von Holzhausen',NULL,NULL,756,1);
+INSERT INTO title VALUES(1103,'Inigo Hooper',NULL,NULL,757,1);
+INSERT INTO title VALUES(1104,'Alden Hooper',NULL,NULL,758,1);
+INSERT INTO title VALUES(1105,'Alexandra Marie Snyder',NULL,NULL,759,1);
+INSERT INTO title VALUES(1106,'Nicolas David Snyder',NULL,NULL,760,1);
+INSERT INTO title VALUES(1107,'Daphne Modupe-Ojo',NULL,NULL,761,1);
+INSERT INTO title VALUES(1108,'Phoebe Modupe-Ojo',NULL,NULL,762,1);
+INSERT INTO title VALUES(1109,'Moses Modupe-Ojo',NULL,NULL,763,1);
+INSERT INTO title VALUES(1110,'Prince Leopold of Baden',NULL,NULL,764,1);
+INSERT INTO title VALUES(1111,'Friedrich of Baden',NULL,NULL,765,1);
+INSERT INTO title VALUES(1112,'Prince Karl-Wilhelm of Baden',NULL,NULL,766,1);
+INSERT INTO title VALUES(1113,'Saygan Genevieve Habsburg',NULL,NULL,767,1);
+INSERT INTO title VALUES(1114,'Stefan Christopher Habsburg',NULL,NULL,768,1);
+INSERT INTO title VALUES(1115,'Sophia Baker',NULL,NULL,769,1);
 CREATE TABLE succession_period (
   id        INTEGER PRIMARY KEY,
   from_date DATE NOT NULL,
